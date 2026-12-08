@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#eaf4ff">
+<title>みーちゃんのフルーツ神経衰弱（完成版）</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:18px;background:#f3f7fc;color:#18324b;font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif}
+main{max-width:680px;margin:auto}.head{text-align:center}.head h1{font-size:clamp(23px,5vw,32px);margin:8px 0}.head p{margin:5px 0 16px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.stat{background:#e4efff;border-radius:14px;padding:12px;text-align:center}.stat span{display:block;font-size:14px}.stat strong{font-size:30px}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.card{aspect-ratio:.82;min-width:0;border:2px solid #93c5fd;border-radius:13px;background:#dbeafe;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;cursor:pointer;box-shadow:0 2px 3px #0001;touch-action:manipulation}
+.card .pic{font-size:clamp(38px,10vw,65px);line-height:1.15}.card small{font-size:clamp(9px,2.4vw,12px);font-weight:700;color:#334155}.card.back{font-size:38px;font-weight:900;color:#2563eb}.card.open{background:#fff7ed;border-color:#fb923c}.card.done{background:#dcfce7;border-color:#4ade80}.card:disabled{cursor:default;opacity:1}
+.message{margin:14px 0;padding:14px;border-radius:13px;background:#e8f2ff;text-align:center;font-weight:700;min-height:52px}
+.controls{display:flex;gap:10px}.controls button{flex:1;border:0;border-radius:12px;padding:13px 8px;font-size:15px;font-weight:700;cursor:pointer}.sound{background:#fff;border:1px solid #ccd7e5!important;color:#18324b}.next{background:#168447;color:white}
+.result{margin-top:12px;padding:18px;background:#fff0b9;color:#694b00;border-radius:16px;text-align:center}.result h2{margin:0 0 8px}.result strong{font-size:48px}
+.note{text-align:center;color:#65758a;font-size:12px;margin-top:12px}
+@media(max-width:390px){body{padding:10px}.grid{gap:5px}.card{border-radius:9px}}
+</style>
+</head>
+<body>
+<main>
+<header class="head"><h1>🍎 みーちゃんのフルーツゲーム 🍓</h1><p>同じ果物を2枚見つけてね！</p></header>
+<section class="stats">
+ <div class="stat"><span>⭐ 今回のポイント</span><strong id="score">0</strong></div>
+ <div class="stat"><span>チャレンジ回数</span><strong id="moves">0</strong></div>
+</section>
+<div id="grid" class="grid" aria-label="神経衰弱カード"></div>
+<div id="message" class="message" aria-live="polite">カードをめくってみよう！</div>
+<div class="controls">
+ <button id="sound" class="sound">🔊 音声 ON</button>
+ <button id="next" class="next">🔄 次のゲーム（0点）</button>
+</div>
+<section id="result" class="result" hidden>
+ <h2>🏆 やったね、みーちゃん！</h2><div>今回の最終ポイント</div>
+ <strong id="final">0</strong><div>ポイント！</div>
+</section>
+
+<p class="note">ペアを見つけると＋1点、爆弾を引くと－1点。爆弾を引いてもゲームは続くよ！</p>
+</main>
+<script>
+(()=>{
+'use strict';
+const fruits=[['りんご','Apple','🍎'],['バナナ','Banana','🍌'],['ぶどう','Grape','🍇'],['みかん','Orange','🍊'],['いちご','Strawberry','🍓'],['すいか','Watermelon','🍉'],['もも','Peach','🍑'],['パイナップル','Pineapple','🍍'],['さくらんぼ','Cherry','🍒'],['レモン','Lemon','🍋'],['なし','Pear','🍐'],['キウイ','Kiwi','🥝']];
+const $=id=>document.getElementById(id);
+let deck=[],opened=[],matched=[],score=0,moves=0,locked=false,over=false,sound=true,timer=null,audio=null;
+let voices=[],englishVoice=null,japaneseVoice=null,voiceReady=false;
+const synth=window.speechSynthesis||null;
+function status(msg){}
+function refreshVoices(){
+ if(!synth){voices=[];voiceReady=false;return}
+ voices=synth.getVoices()||[];
+ // Windows ChromeでZiraが synthesis-failed になる場合に備え、Google US Englishを最優先
+ englishVoice=voices.find(v=>/google\s+us\s+english/i.test(v.name)&&/^en-us$/i.test(v.lang))
+  ||voices.find(v=>/google/i.test(v.name)&&/^en-us$/i.test(v.lang))
+  ||voices.find(v=>/microsoft\s*zira/i.test(v.name)&&/^en(-|$)/i.test(v.lang))
+  ||voices.find(v=>/microsoft\s*mark/i.test(v.name)&&/^en(-|$)/i.test(v.lang))
+  ||voices.find(v=>/^en-us$/i.test(v.lang))
+  ||voices.find(v=>/^en(-|_)/i.test(v.lang))
+  ||voices.find(v=>/^en$/i.test(v.lang))
+  ||null;
+ japaneseVoice=voices.find(v=>/^ja(-|_|$)/i.test(v.lang))||null;
+ voiceReady=voices.length>0;
+}
+function englishCandidates(){
+ const en=voices.filter(v=>/^en(-|_|$)/i.test(v.lang));
+ const rank=v=>/google\s+us\s+english/i.test(v.name)?0:/google/i.test(v.name)&&/^en-us$/i.test(v.lang)?1:/microsoft\s*zira/i.test(v.name)?2:/microsoft\s*mark/i.test(v.name)?3:/^en-us$/i.test(v.lang)?4:5;
+ return en.sort((a,b)=>rank(a)-rank(b));
+}
+function speak(text,lang='en-US'){
+ if(!sound)return;
+ if(!synth)return
+ const isEnglish=lang.toLowerCase().startsWith('en');
+ const candidates=isEnglish?englishCandidates():(japaneseVoice?[japaneseVoice]:[]);
+ if(!candidates.length)return
+ let index=0,errors=[];
+ const attempt=()=>{
+  const voice=candidates[index++];
+  if(!voice){status('英語音声をすべて試しましたが、再生できませんでした。\\n'+errors.join('\\n'));return}
+  try{
+   const u=new SpeechSynthesisUtterance(text);
+   u.lang=voice.lang;u.voice=voice;u.rate=isEnglish?.86:.92;u.volume=1;
+   u.onstart=()=>status('読み上げ開始：'+text+'\\n音声：'+voice.name+' ['+voice.lang+']');
+   u.onend=()=>status('読み上げ完了：'+text+'\\n音声：'+voice.name+' ['+voice.lang+']');
+   u.onerror=e=>{
+    const err=e.error||'原因不明';errors.push(voice.name+' ['+voice.lang+']：'+err);
+    if(isEnglish&&index<candidates.length){status('この英語音声では再生できません。次の音声を試します…\\n'+errors[errors.length-1]);setTimeout(attempt,250)}
+    else status('読み上げエラー：'+err+'\\n発声内容：'+text+'\\n試した音声：\\n'+errors.join('\\n'));
+   };
+   synth.speak(u);
+  }catch(e){errors.push(voice.name+'：'+(e.message||String(e)));if(isEnglish&&index<candidates.length)setTimeout(attempt,250);else status('読み上げ例外：'+errors.join('\\n'))}
+ };
+ attempt();
+}
+if(synth){
+ refreshVoices();
+ synth.addEventListener('voiceschanged',refreshVoices);
+ setTimeout(refreshVoices,500);
+ setTimeout(refreshVoices,1500);
+}else refreshVoices();
+function audioContext(){try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();return audio}catch(e){return null}}
+function tone(freq,dur,gain=.12,type='sine',delay=0){if(!sound)return;let c=audioContext();if(!c)return;let o=c.createOscillator(),g=c.createGain();o.type=type;o.frequency.setValueAtTime(freq,c.currentTime+delay);g.gain.setValueAtTime(gain,c.currentTime+delay);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+delay+dur);o.connect(g);g.connect(c.destination);o.start(c.currentTime+delay);o.stop(c.currentTime+delay+dur)}
+function cardSound(){tone(650,.09,.13);tone(850,.07,.07,'sine',.05)}
+function bombSound(){if(!sound)return;let c=audioContext();if(!c)return;let now=c.currentTime,o=c.createOscillator(),g=c.createGain();o.type='sawtooth';o.frequency.setValueAtTime(115,now);o.frequency.exponentialRampToValueAtTime(28,now+.65);g.gain.setValueAtTime(.9,now);g.gain.exponentialRampToValueAtTime(.001,now+.76);o.connect(g);g.connect(c.destination);o.start(now);o.stop(now+.76);for(let k=0;k<3;k++)tone(55+k*12,.35,.45,'sawtooth',k*.045)}
+function announceBomb(){if(!sound)return;if(synth)synth.cancel();bombSound();setTimeout(()=>speak('バーン！','ja-JP'),180);setTimeout(()=>speak('Oh no! Bomb!','en-US'),1100)}
+function shuffle(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function update(){$('score').textContent=score;$('moves').textContent=moves}
+function render(){const grid=$('grid');grid.innerHTML='';deck.forEach((c,i)=>{let show=opened.includes(i)||matched.includes(i),b=document.createElement('button');b.type='button';b.className='card '+(matched.includes(i)?'done':show?'open':'back');b.disabled=over||locked||show;b.setAttribute('aria-label',show?(c.bomb?'Bomb':fruits[c.fruit][1]):'裏向きのカード');if(show)b.innerHTML=c.bomb?'<span class="pic">💣</span><small>Bomb</small>':'<span class="pic">'+fruits[c.fruit][2]+'</span><small>'+fruits[c.fruit][1]+'</small>';else b.textContent='?';b.addEventListener('click',()=>pick(i));grid.appendChild(b)})}
+function start(){clearTimeout(timer);if(synth)synth.cancel();score=0;moves=0;opened=[];matched=[];locked=false;over=false;deck=shuffle([...fruits.flatMap((f,i)=>[{fruit:i},{fruit:i}]),{bomb:true}]);$('result').hidden=true;$('message').textContent='カードをめくってみよう！';update();render()}
+function pick(i){
+ if(over||locked||opened.includes(i)||matched.includes(i))return;
+ audioContext();cardSound();opened.push(i);render();let c=deck[i];
+ if(c.bomb){moves++;score--;update();$('message').textContent='💣 バーン！！ Oh no! Bomb! －1ポイント！';announceBomb();locked=true;timer=setTimeout(()=>{opened=[];locked=false;render();$('message').textContent='大丈夫！ゲーム続行！次のカードを探そう！'},2400);return}
+ let f=fruits[c.fruit];speak(f[1],'en-US');
+ if(opened.length===1){$('message').textContent=f[0]+'！ 英語では '+f[1]+'！もう1枚めくってね。';return}
+ moves++;locked=true;update();
+ if(deck[opened[0]].fruit===deck[opened[1]].fruit){
+  matched.push(...opened);opened=[];score++;update();tone(900,.2,.16);$('message').textContent='🎉 やったね、みーちゃん！ ＋1ポイント！';setTimeout(()=>speak('やったね、みーちゃん！','ja-JP'),650);locked=false;render();
+  if(matched.length===24){over=true;$('final').textContent=score;$('result').hidden=false;$('message').textContent='🏆 全部見つけたよ！おめでとう！';setTimeout(()=>speak('Fantastic! You did it!','en-US'),1700)}
+ }else{$('message').textContent='ちがうね！よく見てね。';timer=setTimeout(()=>{opened=[];locked=false;render();$('message').textContent='カードが裏返ったよ。次はどれかな？'},1300)}
+}
+$('next').addEventListener('click',()=>{audioContext();start()});
+$('sound').addEventListener('click',()=>{sound=!sound;$('sound').textContent=sound?'🔊 音声 ON':'🔇 音声 OFF';if(!sound){if(synth)synth.cancel()}else{audioContext();refreshVoices();speak('Let us play!','en-US')}});
+start();
+})();
+</script>
+</body>
+</html>
